@@ -1,30 +1,22 @@
 // app/components/Header.tsx
 'use client'
+import dynamic from 'next/dynamic'
 
-import Link from 'next/link'
-
-export default function Header() {
-  return (
+// Importar o header dinamicamente para evitar problemas de SSR
+const DynamicHeader = dynamic(() => import('./DynamicHeader'), {
+  ssr: false,
+  loading: () => (
     <header className="w-full bg-black text-white shadow-md">
       <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
-        <Link href="/" className="text-2xl font-bold">
-          Parts List
-        </Link>
+        <div className="text-2xl font-bold">Parts List</div>
         <nav className="space-x-6 text-sm font-medium">
-          <Link href="/" className="hover:underline">
-            Início
-          </Link>
-          <Link href="/pages/separar-pecas" className="hover:underline">
-            Separação de peças
-          </Link>
-          <Link href="/pages/liberar-pecas" className="hover:underline">
-            Liberação de peças
-          </Link>
-          <Link href="/pages/devolver-pecas" className="hover:underline">
-            Devolução de peças
-          </Link>
+          <div className="hover:underline">Início</div>
         </nav>
       </div>
     </header>
-  );
+  )
+})
+
+export default function Header() {
+  return <DynamicHeader />
 }

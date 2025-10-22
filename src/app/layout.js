@@ -1,10 +1,9 @@
 import "./globals.css";
 import Header from "./components/Header";
-import { SessionProvider } from "next-auth/react";
-import { Providers } from './components/providers';
+import { Providers } from './components/Providers';
 
 export const metadata = {
-  title: "Parts Pree",
+  title: "Parts List",
   description: "Separar peças dos Atendimentos",
 };
 
@@ -12,12 +11,12 @@ export default function RootLayout({ children }) {
   return (
     <html lang="en">
       <body>
-        <Header/>
-        <main >  
-          <Providers>
+        <Providers>
+          <Header/>
+          <main >  
             {children}
-          </Providers>           
-        </main>
+          </main>           
+        </Providers>
       </body>
     </html>
   );

@@ -43,7 +43,7 @@ export async function buscarDadosIpass({
       periodosComErro.push(periodo)
     }
 
-    onProgresso?.(i + 1)
+    onProgresso?.(i + 1, totalConsultas)
     if (i < totalConsultas - 1) await sleep(atrasoMs)
   }
 

@@ -1,6 +1,6 @@
-'use client'
+ 'use client'
 import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react'
-import { atualizarItemParts } from '@/app/servicos/apiMongo'
+import { atualizarPecaCampos } from '@/app/servicos/apiMysql'
 import { ToastContainer, toast } from 'react-toastify'
 import 'react-toastify/dist/ReactToastify.css'
 
@@ -55,6 +55,15 @@ export default function LiberarPecas() {
       const dados = await res.json()
       if (!Array.isArray(dados)) throw new Error('Formato de dados inválido')
       
+      console.log('📊 Dados carregados:', dados.length, 'itens')
+      if (dados.length > 0) {
+        console.log('🔍 Primeiro item:', dados[0])
+        if (dados[0].EtPartsInfo && dados[0].EtPartsInfo.length > 0) {
+          console.log('🔧 Primeira peça:', dados[0].EtPartsInfo[0])
+          console.log('🔧 Status da primeira peça:', dados[0].EtPartsInfo[0].status)
+        }
+      }
+      
       setRomaneio(dados)
     } catch (error) {
       console.error('Falha ao carregar peças:', error)
@@ -81,14 +90,15 @@ export default function LiberarPecas() {
       if (!doc.EtPartsInfo || !Array.isArray(doc.EtPartsInfo)) return []
 
       return doc.EtPartsInfo
-        .filter(peca => tecnico.includes(filtroTecnico.toLowerCase()))
-        .filter(peca => svcOrderNo.includes(filtroSvcOrderNo.toLowerCase()))
-        .filter(peca => (peca.PartCode || '').toLowerCase().includes(filtroPartCode.toLowerCase()))
-        .filter(peca => filtroStatus === 'todos' || peca.status === filtroStatus )
-        .map((peca, idx) => ({
-          _id: `${doc._id}-${idx}`,
+        .map((peca, originalIndex) => ({ peca, originalIndex }))
+        .filter(({ peca, originalIndex }) => tecnico.includes(filtroTecnico.toLowerCase()))
+        .filter(({ peca, originalIndex }) => svcOrderNo.includes(filtroSvcOrderNo.toLowerCase()))
+        .filter(({ peca, originalIndex }) => (peca.PartCode || '').toLowerCase().includes(filtroPartCode.toLowerCase()))
+        .filter(({ peca, originalIndex }) => filtroStatus === 'todos' || peca.status === filtroStatus )
+        .map(({ peca, originalIndex }) => ({
+          _id: `${doc._id}-${originalIndex}`,
           docId: doc._id,
-          partIndex: idx,
+          partIndex: originalIndex,
           PartCode: peca.PartCode || 'N/A',
           PartDesc: peca.PartDesc || 'Descrição não disponível',
           WtyType: peca.WtyType || '',
@@ -96,7 +106,8 @@ export default function LiberarPecas() {
           SvcOrderNo: svcOrderNo,
           AscJobNo: ascJobNo,
           EngineerName: doc.EsScheInfo?.EngineerName || 'Técnico não especificado',
-          Engineer: doc.EsScheInfo?.Engineer  || 'Código não especificado'
+          Engineer: doc.EsScheInfo?.EngineerCode  || 'Código não especificado',
+          PecaId: peca.peca_id || peca.PecaId || peca.id
         }))
     })
   }, [romaneio, filtroTecnico, filtroSvcOrderNo, filtroPartCode, filtroStatus])
@@ -221,12 +232,28 @@ export default function LiberarPecas() {
       const primeiroItem = selectedItems[0]
       const nomeTecnico = primeiroItem.EngineerName?.toLowerCase()
       
+      console.log('📧 Buscando técnico para envio de email:', {
+        nomeTecnico,
+        totalTecnicos: tecnicos.length,
+        tecnicos: tecnicos.map(t => ({ 
+          nome: t.nome, 
+          engineerName: t.EngineerName, 
+          email: t.email 
+        }))
+      })
+      
       const tecnico = tecnicos.find(t => 
         t.EngineerName?.toLowerCase() === nomeTecnico
       )
 
-      if (!tecnico?.email) {
-        throw new Error('Técnico não encontrado ou sem e-mail cadastrado')
+      console.log('📧 Técnico encontrado:', tecnico)
+
+      if (!tecnico) {
+        throw new Error(`Técnico "${primeiroItem.EngineerName}" não encontrado na base de dados`)
+      }
+
+      if (!tecnico.email) {
+        throw new Error(`Técnico "${primeiroItem.EngineerName}" não possui e-mail cadastrado. Acesse a seção Admin > Técnicos para cadastrar o e-mail.`)
       }
 
       const code = Math.floor(100000 + Math.random() * 900000).toString()
@@ -283,15 +310,23 @@ export default function LiberarPecas() {
         throw new Error('Nenhuma peça válida para atualização')
       }
 
+      console.log('🔄 Iniciando atualização de peças:', itensValidos.map(item => ({
+        docId: item.docId,
+        partIndex: item.partIndex,
+        PartCode: item.PartCode,
+        status: item.status
+      })))
+
       const resultados = await Promise.allSettled(
-        itensValidos.map(item =>
-          atualizarItemParts({
+        itensValidos.map(item => {
+          console.log(`🔄 Atualizando peça ${item.PartCode} (PecaId: ${item.PecaId}) do atendimento ${item.docId}`)
+          return atualizarPecaCampos({
             id: item.docId,
-            campo: `EtPartsInfo.${item.partIndex}.status`,
-            valor: 'entregue',
-            romaneio
+            partCode: item.PartCode,
+            pecaId: item.PecaId,
+            changes: { status: 'entregue' }
           })
-        )
+        })
       )
 
       const atualizacoesComErro = resultados.filter(r => r.status === 'rejected')
@@ -301,7 +336,44 @@ export default function LiberarPecas() {
         throw new Error(`${atualizacoesComErro.length} de ${itensValidos.length} atualizações falharam`)
       }
 
+      console.log('🔄 Recarregando dados após atualização...')
       await carregarPecas()
+      console.log('✅ Dados recarregados com sucesso')
+      
+      // Enviar e-mail de confirmação ao técnico
+      try {
+        const primeiroItem = itensValidos[0]
+        const nomeTecnico = primeiroItem.EngineerName?.toLowerCase()
+        const tecnico = tecnicos.find(t => t.EngineerName?.toLowerCase() === nomeTecnico)
+
+        if (tecnico?.email) {
+          const dataStr = new Date().toLocaleDateString('pt-BR')
+          const pecasTexto = itensValidos
+            .map(i => `${i.SvcOrderNo} - ${i.PartCode}: ${i.PartDesc}`)
+            .join('\n')
+
+          const resConf = await fetch('/api/enviar-email', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              to: tecnico.email,
+              subject: `Confirmação de entrega de peças ${dataStr}`,
+              text: `As seguintes peças foram entregues:\n\n${pecasTexto}\n\nData: ${new Date().toLocaleString('pt-BR')}`
+            })
+          })
+
+          if (!resConf.ok) {
+            console.warn('Falha ao enviar e-mail de confirmação ao técnico')
+            toast.warn('Peças entregues, mas não foi possível enviar o e-mail de confirmação.')
+          }
+        } else {
+          console.warn('Técnico sem e-mail cadastrado para confirmação de entrega')
+        }
+      } catch (e) {
+        console.error('Erro ao enviar e-mail de confirmação:', e)
+        toast.warn('Peças entregues, mas ocorreu um erro ao enviar o e-mail de confirmação.')
+      }
+
       setSelecionados([])
       setShowModal(false)
       setErroCodigo('')

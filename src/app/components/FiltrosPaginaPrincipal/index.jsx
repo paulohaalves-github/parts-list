@@ -11,12 +11,26 @@ export default function FiltroComBusca({ onResultado, lista }) {
   const [primeiraConsultaRealizada, setPrimeiraConsultaRealizada] = useState(false)
   const [progressoBusca, setProgressoBusca] = useState(0)
   const [totalConsultas, setTotalConsultas] = useState(0)
+  const [cacheDados, setCacheDados] = useState(null)
+  const [ultimaBusca, setUltimaBusca] = useState(null)
 
   const [filtroScheduleDate, setFiltroScheduleDate] = useState('')
   const [selectedEngineers, setSelectedEngineers] = useState([])
   const [uniqueEngineers, setUniqueEngineers] = useState([])
 
   const buscarDados = async () => {
+    const agora = Date.now()
+    const cacheValido = 5 * 60 * 1000 // 5 minutos em millisegundos
+    
+    // Verificar se temos cache válido
+    if (cacheDados && ultimaBusca && (agora - ultimaBusca) < cacheValido) {
+      console.log('Usando dados do cache')
+      setResultadosAPI(cacheDados.resultados)
+      setTotalConsultas(cacheDados.totalConsultas)
+      setPrimeiraConsultaRealizada(true)
+      return
+    }
+
     setCarregando(true)
     setResultadosAPI([])
     setPrimeiraConsultaRealizada(false)
@@ -24,15 +38,23 @@ export default function FiltroComBusca({ onResultado, lista }) {
     setSelectedEngineers([])
     setUniqueEngineers([])
     setProgressoBusca(0)
+    setTotalConsultas(0) // Inicializar corretamente
     onResultado([])
 
     try {
       const { resultados, totalConsultas } = await buscarDadosIpass({
         diasRetroativos: 30,
         atrasoMs: 2000,
-        onProgresso: (atual) => setProgressoBusca(atual)
+        onProgresso: (atual, total) => {
+          setProgressoBusca(atual)
+          if (total) setTotalConsultas(total) // Atualizar totalConsultas durante o progresso
+        }
       })
 
+      // Salvar no cache
+      setCacheDados({ resultados, totalConsultas })
+      setUltimaBusca(agora)
+      
       setResultadosAPI(resultados)
       setTotalConsultas(totalConsultas)
       setPrimeiraConsultaRealizada(true)
@@ -96,6 +118,7 @@ export default function FiltroComBusca({ onResultado, lista }) {
     'Model',
     'ScheduleDate',
     'CustName',
+    'Engineer',
     'EngineerName',
     'WarrantyType',
     'SvcProduct'
@@ -115,30 +138,53 @@ export default function FiltroComBusca({ onResultado, lista }) {
             className="w-full bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-colors shadow-sm"
             disabled={carregando}
           >
-            {carregando ? 'Buscando...' : 'Buscar Dados (últimos 30 dias)'}
+{carregando ? 'Buscando...' : cacheDados ? 'Atualizar Dados (últimos 30 dias)' : 'Buscar Dados (últimos 30 dias)'}
           </button>
         </div>
       </div>
 
       {carregando && (
         <div className="text-center">
-          <p className="text-blue-600">
-            Buscando dados do GSPN... ({progressoBusca} de {totalConsultas} consultas)
-          </p>
-          <div className="w-full bg-gray-200 rounded-full h-2.5 mt-2">
-            <div
-              className="bg-blue-600 h-2.5 rounded-full transition-all duration-500 ease-out"
-              style={{ width: `${progressoPorcentagem}%` }}
-            ></div>
+          <div className="flex items-center justify-center mb-4">
+            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mr-3"></div>
+            <p className="text-blue-600 font-medium">
+              Buscando dados do GSPN...
+            </p>
           </div>
-          <p className="text-sm text-gray-600 mt-1">
-            Progresso: {progressoBusca} / {totalConsultas} ({progressoPorcentagem.toFixed(0)}%)
-          </p>
+          {totalConsultas > 0 && (
+            <>
+              <p className="text-blue-600">
+                ({progressoBusca} de {totalConsultas} consultas)
+              </p>
+              <div className="w-full bg-gray-200 rounded-full h-2.5 mt-2">
+                <div
+                  className="bg-blue-600 h-2.5 rounded-full transition-all duration-500 ease-out"
+                  style={{ width: `${progressoPorcentagem}%` }}
+                ></div>
+              </div>
+              <p className="text-sm text-gray-600 mt-1">
+                Progresso: {progressoBusca} / {totalConsultas} ({progressoPorcentagem.toFixed(0)}%)
+              </p>
+            </>
+          )}
         </div>
       )}
 
       {primeiraConsultaRealizada && !carregando && (
-        <div className="flex justify-center mt-10 mb-16">
+        <div className="space-y-4">
+          {cacheDados && ultimaBusca && (
+            <div className="text-center">
+              <p className="text-sm text-green-600 bg-green-50 border border-green-200 rounded-lg py-2 px-4 inline-block">
+                ✅ Dados carregados com sucesso! {resultadosAPI.length} registros encontrados
+                {ultimaBusca && (
+                  <span className="ml-2 text-xs text-green-500">
+                    (Cache válido por mais {Math.max(0, Math.floor((5 * 60 * 1000 - (Date.now() - ultimaBusca)) / 1000))}s)
+                  </span>
+                )}
+              </p>
+            </div>
+          )}
+          <div className="flex justify-center mt-10 mb-16">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-10 w-full max-w-5xl">
             {/* Filtro por Data */}
             <div className="bg-blue-50 border border-blue-200 rounded-xl shadow-sm p-6 min-h-[280px] flex flex-col justify-center-safe hover:shadow-md transition-all">
@@ -186,6 +232,7 @@ export default function FiltroComBusca({ onResultado, lista }) {
                 )}
               </div>
             </div>
+          </div>
           </div>
         </div>
       )}

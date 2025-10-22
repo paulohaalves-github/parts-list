@@ -15,6 +15,34 @@ export default function RomaneioViewer() {
   const [filtroPartCode, setFiltroPartCode] = useState('')
   const [filtroSvcOrder, setFiltroSvcOrder] = useState('')
 
+  // Função para formatar data para DD/MM/AA
+  const formatarData = (data) => {
+    if (!data) return '-'
+    
+    try {
+      // Se a data já está no formato YYYY-MM-DD (string), converter para DD/MM/AA
+      if (typeof data === 'string' && data.includes('-') && !data.includes('T')) {
+        const [ano, mes, dia] = data.split('-')
+        return `${dia}/${mes}/${ano.slice(-2)}`
+      }
+      
+      // Se é um objeto Date ou string ISO, converter
+      const dataObj = new Date(data)
+      if (isNaN(dataObj.getTime())) {
+        return '-'
+      }
+      
+      const dia = String(dataObj.getDate()).padStart(2, '0')
+      const mes = String(dataObj.getMonth() + 1).padStart(2, '0')
+      const ano = String(dataObj.getFullYear()).slice(-2)
+      
+      return `${dia}/${mes}/${ano}`
+    } catch (error) {
+      console.error('❌ Erro ao formatar data:', error, 'Data original:', data)
+      return '-'
+    }
+  }
+
   useEffect(() => {
     const carregarDados = async () => {
       setCarregando(true)
@@ -22,6 +50,12 @@ export default function RomaneioViewer() {
         const res = await fetch(`/api/parts?data=${dataConsulta}`)
         if (!res.ok) throw new Error('Falha ao carregar dados')
         const dados = await res.json()
+        
+        console.log('📊 Dados carregados do romaneio:', dados)
+        console.log('📋 Estrutura do primeiro item:', dados[0])
+        if (dados[0]?.EtPartsInfo) {
+          console.log('🔧 EtPartsInfo do primeiro item:', dados[0].EtPartsInfo)
+        }
         
         setRomaneio(dados)
       } catch (err) {
@@ -37,60 +71,124 @@ export default function RomaneioViewer() {
 
   const editarCampo = async (id, campo, valor, index) => {
     try {
+      console.log('🎨 Editando campo:', { id, campo, valor, index })
+      
       const itemOriginal = romaneio.find((item) => item._id === id)
-      const partCode = itemOriginal?.EtPartsInfo?.[index]?.PartCode
+      if (!itemOriginal) {
+        console.error('❌ Item original não encontrado:', id)
+        toast.error('Erro: item não encontrado')
+        return
+      }
 
-      let novaLinha
+      const partCode = itemOriginal?.EtPartsInfo?.[index]?.PartCode
+      console.log('🔍 PartCode encontrado:', partCode)
+
+      // Obter a linha já editada ou criar uma nova baseada no original
+      const linhaAtual = editando[id] || { ...itemOriginal }
+      let novaLinha = { ...linhaAtual }
 
       if (campo === 'corLinha') {
-        const novaEtPartsInfo = itemOriginal.EtPartsInfo?.map((parte) => {
-          if (parte.PartCode === partCode) {
+        console.log('🎨 Atualizando cor da linha para:', valor)
+        
+        // Criar nova EtPartsInfo com a cor atualizada
+        const novaEtPartsInfo = itemOriginal.EtPartsInfo?.map((parte, idx) => {
+          if (idx === index) {
             return { ...parte, corLinha: valor }
           }
           return parte
         }) || []
 
         novaLinha = {
-          ...editando[id],
+          ...linhaAtual,
           EtPartsInfo: novaEtPartsInfo,
         }
+        
+        console.log('📝 Nova EtPartsInfo:', novaEtPartsInfo)
       } else {
         novaLinha = {
-          ...editando[id],
+          ...linhaAtual,
           [campo]: valor,
         }
       }
 
+      // Atualizar estado local imediatamente
       setEditando((prev) => ({
         ...prev,
         [id]: novaLinha,
       }))
 
-      const payload = campo === 'corLinha'
-        ? { EtPartsInfo: novaLinha.EtPartsInfo }
-        : { [campo]: valor }
+      // Preparar payload para API
+      let payload
+      if (campo === 'corLinha') {
+        payload = { EtPartsInfo: novaLinha.EtPartsInfo }
+        console.log('📤 Payload para API (corLinha):', payload)
+      } else {
+        payload = { [campo]: valor }
+        console.log('📤 Payload para API:', payload)
+      }
 
-      const response = await fetch(`/api/parts/${id}`, {
+      // Converter ID para número se necessário
+      const idNumerico = typeof id === 'string' ? parseInt(id, 10) : id
+      if (isNaN(idNumerico)) {
+        console.error('❌ ID não é um número válido:', id)
+        toast.error('Erro: ID inválido')
+        return
+      }
+
+      const response = await fetch(`/api/parts/${idNumerico}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       })
 
-      if (!response.ok) throw new Error('Falha na atualização')
+      console.log('📡 Resposta da API:', response.status, response.statusText)
 
+      if (!response.ok) {
+        let errorData
+        try {
+          errorData = await response.json()
+          console.error('❌ Erro da API (JSON):', errorData)
+        } catch (parseError) {
+          console.error('❌ Erro ao fazer parse da resposta:', parseError)
+          const textResponse = await response.text()
+          console.error('❌ Resposta como texto:', textResponse)
+          errorData = { erro: textResponse || 'Erro desconhecido' }
+        }
+        
+        console.error('❌ Status da resposta:', response.status)
+        console.error('❌ Headers da resposta:', Object.fromEntries(response.headers.entries()))
+        
+        throw new Error(errorData.erro || `Erro ao salvar (${response.status})`)
+      }
+
+      const responseData = await response.json()
+      console.log('✅ Resposta de sucesso:', responseData)
+
+      // Atualizar estado principal
       setRomaneio((prev) =>
-        prev.map((item) =>
-          item._id === id
-            ? campo === 'corLinha'
-              ? { ...item, EtPartsInfo: novaLinha.EtPartsInfo }
-              : { ...item, [campo]: valor }
-            : item
-        )
+        prev.map((item) => {
+          if (item._id === id) {
+            if (campo === 'corLinha') {
+              return { ...item, EtPartsInfo: novaLinha.EtPartsInfo }
+            } else {
+              return { ...item, [campo]: valor }
+            }
+          }
+          return item
+        })
       )
+
+      // Limpar estado de edição para esta linha
+      setEditando((prev) => {
+        const newState = { ...prev }
+        delete newState[id]
+        return newState
+      })
 
       toast.success('Alteração salva com sucesso!', { autoClose: 1500 })
     } catch (erro) {
-      console.error('Erro ao salvar:', erro)
+      console.error('❌ Erro ao salvar:', erro)
+      console.error('❌ Stack trace:', erro.stack)
       toast.error(`Falha ao salvar: ${erro.message}`)
     }
   }
@@ -188,7 +286,7 @@ export default function RomaneioViewer() {
           <table className="min-w-full divide-y divide-gray-200 text-sm">
             <thead className="bg-gray-50">
               <tr>
-                {['SvcOrderNo', 'AscJobNo', 'PartCode', 'PartDesc', 'WtyType', 'Técnico', 'Cor'].map((header) => (
+                {['SvcOrderNo', 'PartCode', 'PartDesc', 'Técnico', 'Nota Fiscal', 'MDF-e', 'OS', 'NF Retorno', 'Data Saída', 'Data Retorno', 'Motorista', 'Cor'].map((header) => (
                   <th 
                     key={header} 
                     className="px-4 py-3 text-left font-semibold text-gray-600 uppercase tracking-wider"
@@ -203,6 +301,15 @@ export default function RomaneioViewer() {
                 item.EtPartsInfo?.map((peca, index) => {
                   const edit = editando[item._id] || {}
                   const corDaLinha = edit.EtPartsInfo?.[index]?.corLinha ?? peca.corLinha ?? ''
+                  
+                  console.log('🎨 Renderizando linha:', { 
+                    itemId: item._id, 
+                    index, 
+                    corDaLinha, 
+                    pecaCor: peca.corLinha,
+                    editCor: edit.EtPartsInfo?.[index]?.corLinha
+                  })
+                  
                   return (
                     <tr 
                       key={`${item._id}-${index}`}
@@ -211,19 +318,24 @@ export default function RomaneioViewer() {
                     >
                       {[
                         ['SvcOrderNo', item.SvcOrderNo],
-                        ['AscJobNo', item.AscJobNo ?? item.EsHeaderInfo?.AscJobNo],
                         ['PartCode', peca.PartCode],
                         ['PartDesc', peca.PartDesc],
-                        ['WtyType', peca.WtyType],
                         ['EngineerName', item.EngineerName ?? item.EsScheInfo?.EngineerName],
+                        ['notaFiscal', item.notaFiscal],
+                        ['mdfe', item.mdfe],
+                        ['os', item.os],
+                        ['nfRetorno', item.nfRetorno],
+                        ['dataSaida', formatarData(item.dataSaida)],
+                        ['dataRetorno', formatarData(item.dataRetorno)],
+                        ['motorista', item.motorista],
                       ].map(([campo, valor]) => (
                         <td key={campo} className="px-4 py-2 whitespace-nowrap">
-                          <input
-                            type="text"
-                            value={edit[campo] ?? valor ?? ''}
-                            onChange={(e) => editarCampo(item._id, campo, e.target.value, index)}
-                            className="w-full p-2 text-sm border border-gray-300 rounded-md shadow-sm focus:ring-2 focus:ring-blue-300 focus:border-blue-400 transition-colors"
-                          />
+                          <div 
+                            className="w-full p-2 text-sm border border-gray-200 rounded-md"
+                            style={{ backgroundColor: corDaLinha || '#f9fafb' }}
+                          >
+                            {valor || '-'}
+                          </div>
                         </td>
                       ))}
 
@@ -232,6 +344,7 @@ export default function RomaneioViewer() {
                           value={corDaLinha}
                           onChange={(e) => editarCampo(item._id, 'corLinha', e.target.value, index)}
                           className="w-full p-2 text-sm border border-gray-300 rounded-md shadow-sm focus:ring-2 focus:ring-blue-300 focus:border-blue-400 transition-colors"
+                          style={{ backgroundColor: corDaLinha || '#f9fafb' }}
                         >
                           <option value="">-</option>
                           <option value="#10B981">Verde (Grandes)</option>

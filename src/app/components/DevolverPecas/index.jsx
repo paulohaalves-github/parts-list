@@ -1,6 +1,6 @@
 'use client'
 import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react'
-import { atualizarItemParts } from '@/app/servicos/apiMongo'
+import { atualizarPecaCampos } from '@/app/servicos/apiMysql'
 import { ToastContainer, toast } from 'react-toastify'
 import 'react-toastify/dist/ReactToastify.css'
 
@@ -51,20 +51,36 @@ export default function DevolverPecas() {
 
   // Carrega peças com tratamento de erro
   const carregarPecas = useCallback(async () => {
+    console.log('🔄 Carregando peças para devolução...')
     setCarregando(true)
     try {
       const res = await fetch(`/api/parts?data=${dataConsulta}`)
       if (!res.ok) throw new Error(`Erro ${res.status}: ${res.statusText}`)
       
       const dados = await res.json()
+      console.log('📊 Dados brutos carregados:', dados.length, 'itens')
+      
       if (!Array.isArray(dados)) throw new Error('Formato de dados inválido')
       
       const dadosFiltrados = dados.filter(doc => 
         doc.EtPartsInfo?.some(peca => peca.status === 'entregue' || peca.status === 'devolvida')
       )
+      console.log('📊 Dados filtrados (entregue/devolvida):', dadosFiltrados.length, 'itens')
+      
+      // Log detalhado do primeiro item para debug
+      if (dadosFiltrados.length > 0) {
+        console.log('🔧 Primeiro item filtrado:', dadosFiltrados[0])
+        if (dadosFiltrados[0].EtPartsInfo && dadosFiltrados[0].EtPartsInfo.length > 0) {
+          console.log('🔧 Primeira peça:', dadosFiltrados[0].EtPartsInfo[0])
+          console.log('🔧 Status da primeira peça:', dadosFiltrados[0].EtPartsInfo[0].status)
+          console.log('🔧 StatusPeca da primeira peça:', dadosFiltrados[0].EtPartsInfo[0].statusPeca)
+          console.log('🔧 EstadoPeca da primeira peça:', dadosFiltrados[0].EtPartsInfo[0].estadoPeca)
+        }
+      }
+      
       setRomaneio(dadosFiltrados)
     } catch (error) {
-      console.error('Falha ao carregar peças:', error)
+      console.error('❌ Falha ao carregar peças:', error)
       toast.error(`Falha ao carregar dados: ${error.message}`)
       setRomaneio([])
     } finally {
@@ -78,24 +94,63 @@ export default function DevolverPecas() {
 
   // Dados filtrados
   const dadosFiltrados = useMemo(() => {
-    return romaneio.flatMap((doc) => {
+    console.log('🔍 Processando dados filtrados...')
+    console.log('🔍 Romaneio atual:', romaneio.length, 'itens')
+    console.log('🔍 Filtros ativos:', {
+      filtroStatus,
+      filtroTecnico,
+      filtroSvcOrderNo,
+      filtroPartCode,
+      filtroStatusPeca,
+      filtroEstadoPeca
+    })
+    
+    const resultado = romaneio.flatMap((doc) => {
       const tecnico = doc.EsScheInfo?.EngineerName?.toLowerCase() || ''
       const svcOrderNo = doc.SvcOrderNo?.toLowerCase() || ''
       
-      if (!doc.EtPartsInfo || !Array.isArray(doc.EtPartsInfo)) return []
+      if (!doc.EtPartsInfo || !Array.isArray(doc.EtPartsInfo)) {
+        console.log('🔍 Documento sem EtPartsInfo:', doc._id)
+        return []
+      }
 
+      console.log(`🔍 Processando documento ${doc._id} com ${doc.EtPartsInfo.length} peças`)
+      
       return doc.EtPartsInfo
         .filter(peca => {
-          if (filtroStatus === 'entregue') return peca.status === 'entregue'
-          if (filtroStatus === 'devolvida') return peca.status === 'devolvida'
-          return true
+          const statusMatch = filtroStatus === 'entregue' ? peca.status === 'entregue' :
+                            filtroStatus === 'devolvida' ? peca.status === 'devolvida' : true
+          
+          if (!statusMatch) {
+            console.log(`🔍 Peça ${peca.PartCode} filtrada por status: ${peca.status} (filtro: ${filtroStatus})`)
+          }
+          
+          return statusMatch
         })
-        .filter(peca => tecnico.includes(filtroTecnico.toLowerCase()))
-        .filter(peca => svcOrderNo.includes(filtroSvcOrderNo.toLowerCase()))
-        .filter(peca => (peca.PartCode || '').toLowerCase().includes(filtroPartCode.toLowerCase()))
+        .filter(peca => {
+          const tecnicoMatch = tecnico.includes(filtroTecnico.toLowerCase())
+          if (!tecnicoMatch && filtroTecnico) {
+            console.log(`🔍 Peça ${peca.PartCode} filtrada por técnico: ${tecnico} (filtro: ${filtroTecnico})`)
+          }
+          return tecnicoMatch
+        })
+        .filter(peca => {
+          const svcMatch = svcOrderNo.includes(filtroSvcOrderNo.toLowerCase())
+          if (!svcMatch && filtroSvcOrderNo) {
+            console.log(`🔍 Peça ${peca.PartCode} filtrada por OS: ${svcOrderNo} (filtro: ${filtroSvcOrderNo})`)
+          }
+          return svcMatch
+        })
+        .filter(peca => {
+          const partMatch = (peca.PartCode || '').toLowerCase().includes(filtroPartCode.toLowerCase())
+          if (!partMatch && filtroPartCode) {
+            console.log(`🔍 Peça ${peca.PartCode} filtrada por código: ${peca.PartCode} (filtro: ${filtroPartCode})`)
+          }
+          return partMatch
+        })
         .map((peca, idx) => {
           const itemId = `${doc._id}-${idx}`
-          return {
+          const item = {
             _id: itemId,
             docId: doc._id,
             partIndex: idx,
@@ -104,19 +159,38 @@ export default function DevolverPecas() {
             status: peca.status,
             SvcOrderNo: svcOrderNo,
             EngineerName: doc.EsScheInfo?.EngineerName || 'Técnico não especificado',
+            // id primário da peça quando disponível no payload do GET
+            PecaId: peca.peca_id || peca.PecaId || peca.id,
             statusPeca: statusPecas[itemId] || peca.statusPeca || 'NOVA',
             estadoPeca: estadoPecas[itemId] || peca.estadoPeca || 'BOA'
           }
+          
+          console.log(`🔍 Item criado: ${item.PartCode} - Status: ${item.status}, StatusPeca: ${item.statusPeca}, EstadoPeca: ${item.estadoPeca}`)
+          
+          return item
         })
         .filter(item => {
-          if (filtroStatusPeca !== 'todos') return item.statusPeca === filtroStatusPeca
-          return true
+          const statusPecaMatch = filtroStatusPeca !== 'todos' ? item.statusPeca === filtroStatusPeca : true
+          if (!statusPecaMatch) {
+            console.log(`🔍 Item ${item.PartCode} filtrado por statusPeca: ${item.statusPeca} (filtro: ${filtroStatusPeca})`)
+          }
+          return statusPecaMatch
         })
         .filter(item => {
-          if (filtroEstadoPeca !== 'todos') return item.estadoPeca === filtroEstadoPeca
-          return true
+          const estadoPecaMatch = filtroEstadoPeca !== 'todos' ? item.estadoPeca === filtroEstadoPeca : true
+          if (!estadoPecaMatch) {
+            console.log(`🔍 Item ${item.PartCode} filtrado por estadoPeca: ${item.estadoPeca} (filtro: ${filtroEstadoPeca})`)
+          }
+          return estadoPecaMatch
         })
     })
+    
+    console.log('🔍 Resultado final dos dados filtrados:', resultado.length, 'itens')
+    if (resultado.length > 0) {
+      console.log('🔍 Primeiro item filtrado:', resultado[0])
+    }
+    
+    return resultado
   }, [
     romaneio, 
     filtroTecnico, 
@@ -279,6 +353,11 @@ export default function DevolverPecas() {
   }
 
   const confirmarCodigo = async () => {
+    console.log('🔐 Iniciando processo de devolução...')
+    console.log('🔐 Código inserido:', codigoInput)
+    console.log('🔐 Código esperado:', verificationCode)
+    console.log('🔐 Items selecionados:', selectedItems.length)
+    
     if (!codigoInput) {
       setErroCodigo('Por favor, insira o código recebido')
       return
@@ -301,40 +380,106 @@ export default function DevolverPecas() {
         romaneio.some(doc => doc._id === item.docId)
       )
 
+      console.log('🔐 Items válidos para atualização:', itensValidos.length)
+      console.log('🔐 Detalhes dos items:', itensValidos.map(item => ({
+        docId: item.docId,
+        partIndex: item.partIndex,
+        PartCode: item.PartCode,
+        statusAtual: item.status,
+        statusPecaSelecionado: statusPecas[item._id] || 'NOVA',
+        estadoPecaSelecionado: estadoPecas[item._id] || 'BOA'
+      })))
+
       if (itensValidos.length === 0) {
         throw new Error('Nenhuma peça válida para atualização')
       }
 
+      console.log('🔐 Iniciando atualizações...')
+      // Fazer uma chamada por peça, atualizando múltiplos campos de uma vez
       const resultados = await Promise.allSettled(
-        itensValidos.flatMap(item => [
-          atualizarItemParts({
-            id: item.docId,
-            campo: `EtPartsInfo.${item.partIndex}.status`,
-            valor: 'devolvida',
-            romaneio
-          }),
-          atualizarItemParts({
-            id: item.docId,
-            campo: `EtPartsInfo.${item.partIndex}.statusPeca`,
-            valor: statusPecas[item._id] || 'NOVA',
-            romaneio
-          }),
-          atualizarItemParts({
-            id: item.docId,
-            campo: `EtPartsInfo.${item.partIndex}.estadoPeca`,
-            valor: estadoPecas[item._id] || 'BOA',
-            romaneio
+        itensValidos.map(item => {
+          const changes = {
+            status: 'devolvida',
+            statusPeca: statusPecas[item._id] || 'NOVA',
+            estadoPeca: estadoPecas[item._id] || 'BOA'
+          }
+          console.log('📤 Atualizando peça:', {
+            atendimentoId: item.docId,
+            pecaId: item.PecaId,
+            partCode: item.PartCode,
+            changes
           })
-        ])
+          return atualizarPecaCampos({
+            id: item.docId,
+            partCode: item.PartCode,
+            pecaId: item.PecaId,
+            changes
+          })
+        })
       )
 
-      const atualizacoesComErro = resultados.filter(r => r.status === 'rejected')
+      console.log('🔐 Resultados das atualizações:', resultados.map((r, i) => ({
+        index: i,
+        status: r.status,
+        value: r.status === 'fulfilled' ? r.value : r.reason
+      })))
+
+      const atualizacoesComErro = resultados
+        .map((r, idx) => ({ r, idx, item: itensValidos[idx] }))
+        .filter(x => x.r.status === 'rejected')
       if (atualizacoesComErro.length > 0) {
-        console.error('Erros em atualizações:', atualizacoesComErro)
-        throw new Error(`${atualizacoesComErro.length} atualizações falharam`)
+        console.error('❌ Erros em atualizações:', atualizacoesComErro)
+        const msgDetalhe = atualizacoesComErro.slice(0,5).map(x => {
+          const reason = x.r.reason?.message || String(x.r.reason)
+          return `${x.item?.SvcOrderNo || x.item?.docId} - ${x.item?.PartCode}: ${reason}`
+        }).join(' | ')
+        const somenteNoOp = atualizacoesComErro.every(x => (x.r.reason?.message || '').includes('Nenhum campo válido'))
+        const houveSucessos = resultados.some(r => r.status === 'fulfilled')
+        if (somenteNoOp || houveSucessos) {
+          toast.warn(`Algumas peças não foram atualizadas: ${msgDetalhe}`)
+        } else {
+          throw new Error(`${atualizacoesComErro.length} atualizações falharam: ${msgDetalhe}`)
+        }
       }
 
+      console.log('🔄 Recarregando dados após devolução...')
       await carregarPecas()
+      
+      console.log('✅ Processo de devolução concluído com sucesso')
+      // Enviar e-mail de confirmação de devolução ao técnico
+      try {
+        const primeiroItem = itensValidos[0]
+        const nomeTecnico = primeiroItem.EngineerName?.toLowerCase()
+        const tecnico = tecnicos.find(t => t.EngineerName?.toLowerCase() === nomeTecnico)
+
+        if (tecnico?.email) {
+          const dataStr = new Date().toLocaleDateString('pt-BR')
+          const pecasTexto = itensValidos
+            .map(i => `${i.SvcOrderNo} - ${i.PartCode}: ${i.PartDesc} | StatusPeca: ${statusPecas[i._id] || 'NOVA'} | EstadoPeca: ${estadoPecas[i._id] || 'BOA'}`)
+            .join('\n')
+
+          const resConf = await fetch('/api/enviar-email', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              to: tecnico.email,
+              subject: `Confirmação de devolução de peças ${dataStr}`,
+              text: `As seguintes peças foram devolvidas:\n\n${pecasTexto}\n\nData: ${new Date().toLocaleString('pt-BR')}`
+            })
+          })
+
+          if (!resConf.ok) {
+            console.warn('Falha ao enviar e-mail de confirmação de devolução ao técnico')
+            toast.warn('Peças devolvidas, mas não foi possível enviar o e-mail de confirmação.')
+          }
+        } else {
+          console.warn('Técnico sem e-mail cadastrado para confirmação de devolução')
+        }
+      } catch (e) {
+        console.error('Erro ao enviar e-mail de confirmação de devolução:', e)
+        toast.warn('Peças devolvidas, mas ocorreu um erro ao enviar o e-mail de confirmação.')
+      }
+
       setSelecionados([])
       setShowModal(false)
       setErroCodigo('')
@@ -345,7 +490,7 @@ export default function DevolverPecas() {
         autoClose: 3000 
       })
     } catch (error) {
-      console.error('Erro na devolução:', error)
+      console.error('❌ Erro na devolução:', error)
       setErroCodigo(error.message)
       toast.error(`Falha na devolução: ${error.message}`)
     } finally {

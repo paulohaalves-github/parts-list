@@ -10,7 +10,7 @@ export default function Home() {
   const [ordensDeServico, setOrdensDeServico] = useState([])
 
   return (
-    <ProtectedRoute allowedRoles={['administrativo','estoque']}>
+    <ProtectedRoute allowedRoles={['administrativo','estoque','superadmin']}>
         <div className="p-6 space-y-6 min-h-screen bg-gray-50">
             <FiltroComBusca onResultado={setOrdensDeServico} lista={ordensDeServico}/>
             <ContainerRomaneio lista={ordensDeServico} />
