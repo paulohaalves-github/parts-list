@@ -19,7 +19,7 @@ export default function DynamicHeader() {
       <header className="w-full bg-black text-white shadow-md">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
           <Link href="/" className="text-2xl font-bold">
-            Parts List
+            Parts Pree
           </Link>
           <nav className="space-x-6 text-sm font-medium">
             <span className="text-gray-400">Carregando...</span>

@@ -3,7 +3,7 @@ import Header from "./components/Header";
 import { Providers } from './components/Providers';
 
 export const metadata = {
-  title: "Parts List",
+  title: "Parts Pree",
   description: "Separar peças dos Atendimentos",
 };
 

@@ -8,7 +8,7 @@ const DynamicHeader = dynamic(() => import('./DynamicHeader'), {
   loading: () => (
     <header className="w-full bg-black text-white shadow-md">
       <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
-        <div className="text-2xl font-bold">Parts List</div>
+        <div className="text-2xl font-bold">Parts Pree</div>
         <nav className="space-x-6 text-sm font-medium">
           <div className="hover:underline">Início</div>
         </nav>
